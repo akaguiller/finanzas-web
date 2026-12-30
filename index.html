@@ -204,7 +204,7 @@ function startPeriod(S, { slot, date, received, acc, still, lines, carry = [] })
     items: fixedOf(S, slot).map(f => ({ id: uid(), ref: f.id, name: f.name, amt: f.amt[slot], due: f.due?.[slot] || 0 })).concat(carry),
     free: lines.free, save: lines.save, inv: lines.inv, couple: lines.couple, fromFund: lines.fromFund, uncovered: lines.uncovered };
   S.periods.push(p); S.tx.forEach(t => { if (t.per === 'next') t.per = p.id; });
-  addTx(S, { type: 'inc', amt: received, date, desc: 'Pago', acc, per: p.id, pay: true, still: !!still });
+  addTx(S, { type: 'inc', amt: received, date, desc: 'Nómina', acc, per: p.id, pay: true, still: !!still });
   return p;
 }
 const fundBefore = (S, p) => S.fundAcc ? balance(S, S.fundAcc) - (p ? sum(S.tx.filter(t => t.per === p.id && t.part === 'save'), t => t.amt) : 0) : 0;
@@ -226,8 +226,8 @@ function quick() {
   if (r.amt && c && acc(a)) { const b = JSON.stringify(S); addTx(S, { type: 'exp', amt: r.amt, date: today(), desc: cap(r.desc), cat: c, acc: a, per: perOf(today()) }); document.activeElement?.blur(); save(); render(); return toast(`${$$$(r.amt)} en ${c} · ${accName(a)}`, b) }
   D = { from: 'home', t: 'exp', x: r.amt ? String(r.amt) : '', cat: c || S.cats[0].id, acc: a, date: today(), desc: cap(r.desc || ' ').trim() }; view = 'add'; render(); scrollTo(0, 0);
 }
-function keepAdd() { if (view !== 'add') return; if ($('#desc')) D.desc = V('desc'); if ($('#date')) D.date = V('date') || today() }
-function remember(v) { if (D.fixed || D.tx) return; const c = guess(v); D.rec = !!c; $('#rec').textContent = c ? 'recordado' : ''; if (c && c !== D.cat) { D.cat = c; document.querySelectorAll('.four [data-a=cat]').forEach(b => b.classList.toggle('on', b.dataset.id === c)) } }
+function keepAdd() { if (view !== 'add') return; if ($('#still')) D.still = on('still'); if ($('#desc')) D.desc = V('desc'); if ($('#date')) D.date = V('date') || today() }
+function remember(v) { if (D.fixed || D.tx || D.t !== 'exp') return; const c = guess(v); D.rec = !!c; $('#rec').textContent = c ? 'recordado' : ''; if (c && c !== D.cat) { D.cat = c; document.querySelectorAll('.four [data-a=cat]').forEach(b => b.classList.toggle('on', b.dataset.id === c)) } }
 const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const num = n => (n < 0 ? '-' : '') + String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+$)/g, '.');
@@ -312,6 +312,7 @@ function suggest(i) {
 // Mientras ella no cambie un valor, el plan sigue la sugerencia.
 function prep() {
   if (S.useInv == null) S.useInv = !!(S.invAcc || S.usd || S.alloc.some(a => a.inv)); if (S.useCouple == null) S.useCouple = S.alloc.some(a => a.couple) || S.goals.some(g => g.couple);
+  if (S.ready && !S.periods.length && !S.noAuto) autoStart();
   if (S.auto == null) S.auto = !hasPlan(S);
   if (S.auto && (hasPlan(S) || (S.ready ? view === 'alloc' : step === 4))) { for (let i = 0; i < slots(S); i++) S.alloc[i] = suggest(i); save() }
 }
@@ -357,12 +358,12 @@ function home() {
   const p = open(S), sp = spent(S, p), left = p ? p.free - sp : 0, { days, f } = p ? pace(p) : { days: 0, f: 0 }, used = p && p.free ? sp / p.free : 0, over = left < 0, diff = p ? Math.round(p.free * f) - sp : 0, wd = Q() ? 'esta quincena' : 'este mes';
   let h = `<div class="hero"><div class="row">${A('go', esc((S.name || 'F')[0].toUpperCase()), 'sq ini', 'data-v="more" aria-label="Más opciones"')}<div class="g"><p class="x" style="color:var(--s)">${dayName(today()) && cap(toDate(today()).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''))}</p><p style="font-size:22px;font-weight:500;letter-spacing:-.04em;line-height:1.2">Hola${S.name ? ', ' + esc(S.name) : ''}</p></div>${A('hide', ico(S.hide ? 'eye-off' : 'eye'), 'sq', `aria-label="${S.hide ? 'Mostrar' : 'Ocultar'} montos"`)}</div>
 <svg id="wave" data-rough="${used > f + .02 && f ? 1 : 0}" viewBox="0 0 390 170" fill="none" stroke="#fff" stroke-width="1.1" preserveAspectRatio="none" aria-hidden="true">${LINES.map(l => `<path opacity="${l[6]}"/>`).join('')}</svg>`;
-  if (!p) h += `<p class="s">Empieza con tu próximo pago</p><div class="huge" style="font-size:40px;margin:6px 0 8px">Registra lo que te llegó</div><p class="s">La app lo reparte según tu plan.</p>${A('payIn', 'Registrar mi pago', 'go')}</div>`;
+  if (!p) h += `<p class="s">Con tu próximo pago podrás gastar</p><div class="huge">${$$$(S.pays[lastPay().slot].amount ? split(S, lastPay().slot, S.pays[lastPay().slot].amount, 0, 'save').free : 0)}</div><p class="s">Cuando te llegue, regístralo en el botón + y elige Nómina.</p></div>`;
   else h += A('editPart', `<p class="s">${over ? 'Te pasaste ' + wd + ' por' : 'Te quedan para gastar ' + wd}</p><div class="huge ${over ? 'r' : ''}">${$$$(Math.abs(left))}</div><p class="s">de ${$$$(p.free)}</p>`, '', 'data-k="free" style="width:100%"')
     + `<div class="pace"><i style="width:${Math.min(100, used * 100)}%;${over ? 'background:var(--r)' : ''}"></i>${f && !over ? `<b style="left:calc(${f * 100}% - 1.5px)"></b>` : ''}</div><div class="row x" style="color:var(--s);margin-top:14px"><span class="g">Gastado ${$$$(sp)}</span>${f && !over ? '<span class="tick"></span>Ritmo ideal hoy' : ''}</div>
 <div class="stat"><div><span>Quedan</span><b>${days ? (days === 1 ? '1 día' : days + ' días') : '—'}</b></div><div><span>Puedes gastar</span><b>${left > 0 && days ? $$$(Math.floor(left / days)) + ' al día' : '—'}</b></div></div>`
     + (p.free && f ? `<p style="margin-top:18px;font-size:17px;line-height:1.45">${over ? `Te pasaste <mark class="bad">${$$$(-left)}</mark> del presupuesto.` : Math.abs(diff) < p.free * .01 ? 'Vas <mark>justo</mark> a tu ritmo. Vas bien.' : diff > 0 ? `Vas <mark>${$$$(diff)} por debajo</mark> de tu ritmo. Vas bien.` : `Vas <mark class="bad">${$$$(-diff)} por encima</mark> de tu ritmo.${days ? ` Con ${$$$(Math.floor(left / days))} al día llegas bien a tu próximo pago.` : ''}`}</p>` : '') + '</div>';
-  h += `<form class="write">${ico('sparkles')}<input id="quick" aria-label="Registrar escribiendo" placeholder="almuerzo 25 mil con visa…" autocomplete="off" enterkeyhint="send"><button aria-label="Registrar">${ico('arrow-up-right')}</button></form>`;
+  h += checkCard(p) + `<form class="write">${ico('sparkles')}<input id="quick" aria-label="Registrar escribiendo" placeholder="almuerzo 25 mil con visa…" autocomplete="off" enterkeyhint="send"><button aria-label="Registrar">${ico('arrow-up-right')}</button></form>`;
   h += pendingSetup() + tipCard(p);
   if (S.tx.length > 5 && (!S.backupAt || Date.now() - S.backupAt > 14 * DAY)) h += A('go', `<span class="g">Haz un respaldo. Tus datos solo están en este celular.</span>${ico('chevron-right')}`, 'panel row s', 'data-v="backup" style="width:calc(100% + 8px)"');
   h += `<div class="sec"><div class="row"><h2>¿En qué gastas?</h2>${A('go', 'Editar', 's lk', 'data-v="categories"')}</div><div class="cats">${S.cats.filter(c => !c.out).map(c => A('add', `<span>${ico(c.icon)}</span>${esc(c.name.split(' ')[0])}`, '', `data-cat="${esc(c.id)}"`)).join('')}${A('editCat', `<span class="dash">${ico('plus')}</span>Otra`)}</div></div>`;
@@ -395,7 +396,8 @@ function accountsView() {
 }
 
 // ---- Registrar
-const TAB = { exp: 'Gasto', inc: 'Ingreso', tr: 'Transferencia', card: 'Pagar TDC' };
+const TAB = { exp: 'Gasto', inc: 'Nómina', tr: 'Transferencia', card: 'Pagar TDC' };
+const payMode = date => { const p = open(S); return p && diffDays(p.start, date) >= (Q() ? 8 : 16) ? 'new' : 'add' };
 function calcExpr(x) { const T = String(x).replace(/\./g, '').match(/\d+(?:,\d+)?|[+−]/g) || []; let r = 0, sg = 1; T.forEach(k => { if (k === '+') sg = 1; else if (k === '−') sg = -1; else r += sg * Number(k.replace(',', '.')) }); return Math.max(0, Math.round(r)) }
 const showExpr = x => x ? x.replace(/\d+/g, (d, i) => x[i - 1] === ',' ? d : num(Number(d))).replace(/([+−])/g, ' $1 ') : '0';
 function add() {
@@ -403,10 +405,11 @@ function add() {
   const cats = S.cats, shown = D.all ? cats : cats.slice(0, 7);
   return `<div class="row">${A('quit', ico('x'), 'sq', 'aria-label="Cerrar"')}<h2>${D.tx ? 'Editar gasto' : 'Nuevo movimiento'}</h2></div>${D.tx ? '' : tabs('tt', Object.entries(TAB), a)}<p class="s" style="margin-top:22px">Monto</p><div class="huge expr" id="ex" aria-live="polite">$&nbsp;${showExpr(D.x)}<i></i></div>`
     + (a === 'exp' ? `<div class="write" style="margin:16px 0 0"><input id="desc" aria-label="Concepto" value="${esc(D.desc || '')}" placeholder="¿Qué fue? (opcional)" autocomplete="off"><span class="x" id="rec">${D.rec ? 'recordado' : ''}</span></div><p class="s" style="margin-top:20px">Categoría</p><div class="cats four">${shown.map(c => A('cat', `<span>${ico(c.icon)}</span>${esc(c.name)}`, c.id === D.cat ? 'on' : '', `data-id="${esc(c.id)}" aria-pressed="${c.id === D.cat}"`)).join('')}${A('allCats', `<span class="dash">${ico('plus')}</span>${D.all ? 'Nueva' : 'Todas'}`)}</div>` : '')
-    + (a === 'inc' ? '<p class="s" style="margin-top:14px">Después eliges si empieza un periodo, si se suma al actual o si no se reparte.</p>' : '')
+    + (a === 'inc' ? `<div class="chips">${[['pay', Q() ? 'Mi quincena' : 'Mi sueldo'], ['other', 'Otro ingreso']].map(([k, t]) => A('im', t, 'chip ' + ((D.im || 'pay') === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` + (D.im === 'other' ? `<div class="write" style="margin:16px 0 0"><input id="desc" aria-label="Concepto" value="${esc(D.desc || '')}" placeholder="¿De qué fue? (opcional)" autocomplete="off"></div><p class="x" style="margin-top:10px">Solo suma a tu cuenta. No cambia tu presupuesto.</p>` : (open(S) ? `<div class="chips">${[['new', `Empieza ${Q() ? 'la quincena' : 'el mes'}`], ['add', 'Se suma a la actual']].map(([k, t]) => A('pm', t, 'chip y ' + ((D.pm || payMode(D.date)) === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` : '') + '<p class="x" style="margin-top:10px">Después ves cómo se reparte, antes de aplicarlo.</p>') : '')
     + ch('acc', a === 'exp' ? '¿Con qué pagaste?' : a === 'inc' ? '¿A qué cuenta llegó?' : 'Sale de', D.acc, a === 'inc' || a === 'tr' ? money(S) : list)
     + (a === 'tr' ? ch('to', 'Llega a', D.to, money(S).filter(x => x.id !== D.acc)) : a === 'card' ? ch('to', '¿Qué tarjeta?', D.to, cards(S)) : '')
     + (a === 'tr' || a === 'card' ? sw('tax', 'Descontar 4x1000', 'Apágalo si la cuenta está exenta', S.tax) : '')
+    + (a === 'inc' && D.im !== 'other' ? sw('still', 'Ya está en el saldo que puse', 'Actívalo si tu cuenta ya incluye este pago', D.still) : '')
     + field('date', '¿Qué día?', D.date, `type="date" max="${today()}"`)
     + (D.tx ? A('txDel', 'Eliminar', 'out r', `data-id="${D.tx.id}"`) : '')
     + `<div class="pad"><div>${['7', '8', '9', '⌫', '4', '5', '6', '+', '1', '2', '3', '−', '000', '0', ',', '='].map(k => A('key', k === '⌫' ? ico('delete') : k, /[⌫+−=]/.test(k) ? 'op' : '', `data-k="${k}" ${k === '⌫' ? 'aria-label="Borrar"' : ''}`)).join('')}</div>${A('txOk', { exp: D.tx ? 'Guardar cambios' : 'Guardar gasto', inc: 'Continuar', tr: 'Guardar transferencia', card: 'Guardar pago' }[a], 'go', 'style="margin-top:10px"')}</div>`;
@@ -446,7 +449,7 @@ const pendRows = (p, st) => st.pend.map(i => `<div class="li">${A('editItem', `$
   .concat(st.parts.filter(x => x.left > 0).map(x => `<div class="li">${A('editPart', `${box(PART[x.k][1])}<span class="g"><b>${PART[x.k][0]}</b><span class="x">${x.done ? 'Ya pasaste ' + $$$(x.done) : place(x.k)}</span></span><span>${$$$(x.left)}</span>`, 'row g', `data-k="${x.k}"`)}${dot('part', false, 'Marcar ' + PART[x.k][0] + ' como guardado', `data-k="${x.k}"`)}</div>`));
 function plan() {
   const p = open(S), t = Q() ? 'Tu quincena' : 'Tu mes';
-  if (!p) return `<h1>${t}</h1><div class="panel"><p class="s">Empieza cuando registres tu pago.</p>${A('payIn', 'Registrar mi pago', 'go')}</div>`;
+  if (!p) return `<h1>${t}</h1><div class="panel"><p class="s">Empieza cuando registres tu pago.</p>${A('add', 'Registrar mi pago', 'go', 'data-t="inc"')}</div>`;
   const nx = nextPay(S, p.start), wait = nx && today() >= nx, n = nx ? diffDays(today(), nx) : 0;
   let h = `<h1>${t}</h1><p class="s" style="margin-top:8px">${nx ? `Del ${long(p.start)} al ${long(addDays(nx, -1))} · ${wait ? 'esperando tu pago' : n === 1 ? 'queda 1 día' : `quedan ${n} días`}` : 'Desde el ' + long(p.start)}</p>`;
   if (Q()) h += `<div class="seg">${A('seg', 'Quincena', seg === 'q' ? 'on' : '', 'data-k="q"')}${A('seg', 'Todo el mes', seg === 'm' ? 'on' : '', 'data-k="m"')}</div>`;
@@ -463,7 +466,7 @@ function plan() {
   const cats = {}; S.tx.forEach(x => { if (x.type === 'exp' && x.per === p.id && !x.fix) cats[x.cat || 'Otros'] = (cats[x.cat || 'Otros'] || 0) + x.amt });
   const E = Object.entries(cats).sort((a, b) => b[1] - a[1]);
   if (E.length) h += `<div class="sec">${head('En qué se fue', $$$(sp))}${E.map(([c, v]) => line(S.cats.find(x => x.id === c)?.icon, esc(c), Math.round(v / sp * 100) + ' %', $$$(v))).join('')}</div>`;
-  return h + A('payIn', ico('plus') + 'Me llegó otro pago', 'out', 'style="margin-top:26px"');
+  return h + A('add', ico('plus') + 'Registrar un pago', 'out', 'data-t="inc" style="margin-top:26px"');
 }
 function monthView(p) {
   const i = S.periods.indexOf(p), prev = S.periods[i - 1], other = 1 - p.slot, real = p.slot === 1 && prev && prev.slot === 0 && diffDays(prev.start, p.start) < 25 ? prev : null;
@@ -497,14 +500,22 @@ function render() {
 function readPays() { if ($('#name0')) S.name = V('name0').trim(); for (let i = 0; i < slots(S); i++) { if ($('#day' + i)) S.pays[i].day = Math.min(31, Math.max(1, val(V('day' + i)) || S.pays[i].day)); if ($('#pay' + i)) S.pays[i].amount = val(V('pay' + i)) } if (Q() && S.pays[0].day > S.pays[1].day) S.pays.reverse() }
 function readRules() { if ($('#name0')) S.name = V('name0').trim(); for (const k of ['salaryAcc', 'fundAcc', 'invAcc']) if ($('#' + k)) S[k] = V(k); for (const k of ['fundGoal', 'floor']) if ($('#' + k)) S[k] = val(V(k)) }
 const cur = () => open(S);
-// Pago nuevo: datos, cierre de lo anterior y reparto antes de aplicar.
-function paySheet() {
-  const p = cur(), d = D.pay || (D.pay = { amt: 0, date: today(), acc: S.salaryAcc, mode: p ? (diffDays(p.start, today()) >= (Q() ? 8 : 16) ? 'new' : 'add') : 'new', still: false });
-  openSheet('¿Cuánto te llegó?', cash('amt', 'Pesos que llegaron', d.amt || (p ? 0 : S.pays[slotFor(S, d.date)].amount)) + field('date', '¿Qué día?', d.date, `type="date" max="${today()}"`) + pick('acc', '¿A qué cuenta?', d.acc, money(S))
-    + (p ? `<div class="chips">${[['new', `Empieza ${Q() ? 'la quincena' : 'el mes'}`], ['add', 'Se suma a la actual'], ['none', 'No repartir']].map(([k, t]) => A('payMode', t, 'chip ' + (d.mode === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` : '')
-    + sw('still', 'Ya está en el saldo que puse', 'Actívalo si tu cuenta ya incluye este pago', d.still) + A('payNext', 'Continuar', 'go'));
+// Pago con el que arranca la app: el último que debió llegar, o el de hoy si el próximo está a 3 días o menos.
+function lastPay() {
+  const t = today(), d = S.mode === 'v' ? [] : payDates(S, t), nx = d.find(x => x.date > t), la = d.filter(x => x.date <= t).pop();
+  return !la || (nx && diffDays(t, nx.date) <= 3) ? { date: t, slot: nx && la ? nx.slot : slotFor(S, t) } : la;
 }
-function readPay() { const d = D.pay; d.amt = val(V('amt')); d.date = V('date') || today(); if (d.date > today()) d.date = today(); d.acc = V('acc'); d.still = on('still') }
+// Empieza el periodo con ese pago para ver el presupuesto sin registrar nada. El dinero ya está en los saldos.
+function autoStart() {
+  const { date, slot } = lastPay(), amt = S.pays[slot].amount; if (!amt) return;
+  begin(slot, date, amt, true); S.check = true; save();
+}
+function begin(slot, date, amt, still) {
+  const p = startPeriod(S, { slot, date, received: amt, acc: S.salaryAcc, still, lines: split(S, slot, amt, S.fundAcc ? balance(S, S.fundAcc) : 0, S.extra === 'ask' ? 'save' : '') });
+  S.tx.forEach(t => { if (!t.per && t.date >= date) t.per = p.id });
+  p.items.forEach(i => { const d = dueDate(p, i); if (still && S.fixed.find(f => f.id === i.ref)?.auto && d && d <= today()) i.paid = true });
+}
+const checkCard = p => p && S.check ? `<div class="panel"><p class="s">Empecé tu ${word()} con tu pago de <b style="color:#fff;font-weight:500">${$$$(p.rec)}</b> del ${long(p.start)}. Si ya gastaste una parte, toca Corregir.</p><div class="chips">${A('checkOk', 'Está bien', 'chip on')}${A('fixPay', 'Corregir', 'chip')}</div></div>` : '';
 function closeForm() {
   const p = cur(), st = stats(S, p), over = p.free - spent(S, p);
   openSheet(`Cierra ${Q() ? 'la quincena anterior' : 'el mes anterior'}`, `<p class="s" style="margin-top:8px">Esto fue lo que quedó. Apaga lo que no quieras.</p>${st.pend.map(i => sw('c_' + i.id, `Pasar ${esc(i.name)} a la siguiente`, `No lo has pagado: ${$$$(i.amt)}`, true)).join('')}${st.parts.filter(x => x.left > 0).map(x => sw('p_' + x.k, `Guardar ${$$$(x.left)} de ${PART[x.k][0].toLowerCase()}`, x.k === 'couple' ? 'Se suma a la meta' : 'La transferencia la haces tú en tu banco', true)).join('')}${over > 0 && S.fundAcc && S.fundAcc !== S.salaryAcc ? sw('left', `Pasar ${$$$(over)} a tu ahorro`, 'Lo que sobró para gastar', true) : ''}${A('closeNext', 'Continuar', 'go')}`);
@@ -564,11 +575,16 @@ const ACT = {
   editGoal(e) { const g = S.goals.find(x => x.id === e.id); openSheet(g ? 'Meta' : 'Nueva meta', (g?.couple ? '' : field('name', 'Nombre', g?.name || '')) + cash('amt', '¿Cuánto quieres reunir?', g?.target) + (g?.couple ? '' : pick('gacc', '¿Está en una cuenta?', g?.acc, money(S), 'No, lo llevo a mano')) + cash('sav', 'Si lo llevas a mano, ¿cuánto llevas?', g?.saved) + field('gdate', '¿Para cuándo? (opcional)', g?.date || '', 'type="date"') + A('goalOk', 'Guardar', 'go', `data-id="${g?.id || ''}"`) + (g ? A('goalDel', 'Eliminar', 'out r', `data-id="${g.id}"`) : '')) },
   goalOk(e) { const g = S.goals.find(x => x.id === e.id), o = { name: g?.couple ? g.name : V('name').trim(), target: val(V('amt')), saved: val(V('sav')), acc: V('gacc'), date: V('gdate') }; if (!o.name) return toast('Escribe el nombre.'); g ? Object.assign(g, o) : S.goals.push({ id: uid(), ...o }); done() }, goalDel(e) { S.goals = S.goals.filter(g => g.id !== e.id); done() },
 
-  payIn() { D = {}; if (!money(S).length) { view = 'accounts'; closeSheet(); render(); return toast('Primero agrega la cuenta donde te llega.') } paySheet() }, payMode(e) { readPay(); D.pay.mode = e.k; paySheet() },
-  payNext() { readPay(); const d = D.pay, p = cur(); if (!d.amt) return toast('Escribe cuánto te llegó.'); if (d.mode === 'none') { addTx(S, { type: 'inc', amt: d.amt, date: d.date, desc: 'Ingreso', acc: d.acc, still: d.still }); D = {}; return done('Ingreso registrado') } if (d.mode === 'add') { d.slot = p.slot; d.total = p.rec + d.amt; calc(); return preview() } if (p && d.date <= p.start) return toast(`Ese día es anterior a tu ${word()} actual. Elige «Se suma a la actual».`); d.slot = slotFor(S, d.date); d.total = d.amt; if (p) return closeForm(); calc(); preview() },
+  checkOk() { S.check = false; save(); render() },
+  fixPay() { const p = cur(); openSheet('Tu último pago', cash('amt', '¿Cuánto te llegó?', p.rec) + field('date', '¿Qué día?', p.start, `type="date" max="${today()}"`) + cash('gone', '¿Cuánto has gastado ya, sin contar fijos ni ahorro?', S.tx.find(t => t.per === p.id && t.pre)?.amt) + sw('still', 'Ya está en el saldo que puse', 'Apágalo si tus cuentas todavía no lo incluyen', S.tx.find(t => t.per === p.id && t.pay)?.still) + A('fixPayOk', 'Guardar', 'go') + A('noPay', 'Todavía no me pagan', 'out')) },
+  fixPayOk() { const amt = val(V('amt')), date = V('date') || today(), still = on('still'), gone = val(V('gone')); if (!amt) return toast('Escribe cuánto te llegó.'); if (date > today()) return toast('Elige una fecha que ya pasó.'); ACT.dropPay(); begin(slotFor(S, date), date, amt, still); if (gone) addTx(S, { type: 'exp', amt: gone, date, desc: 'Gastado antes de usar la app', cat: S.cats[S.cats.length - 1].id, acc: S.salaryAcc, per: cur().id, still: true, pre: true }); S.check = false; done('Listo') },
+  noPay() { ACT.dropPay(); S.noAuto = true; S.check = false; done('Cuando te paguen, regístralo en + y Nómina.') },
+  dropPay() { const p = cur(); KEYS.forEach(k => unmarkPart(S, p, k)); p.items.forEach(i => { if (i.paid) unpay(S, i) }); S.tx = S.tx.filter(t => !(t.per === p.id && (t.pay || t.pre))); S.tx.forEach(t => { if (t.per === p.id) t.per = null }); S.periods = S.periods.filter(x => x !== p) },
+  im(e) { keepAdd(); D.im = e.k; if (e.k === 'other' && D.pre) { D.x = ''; D.pre = false } render() }, pm(e) { keepAdd(); D.pm = e.k; render() },
+  payGo() { const d = D.pay, p = cur(); if (d.mode === 'add') { d.slot = p.slot; d.total = p.rec + d.amt; calc(); return preview() } if (p && d.date <= p.start) { D = {}; return toast(`Ese día es anterior a tu ${word()} actual. Elige «Se suma a la actual».`) } d.slot = slotFor(S, d.date); d.total = d.amt; if (p) return closeForm(); calc(); preview() },
   closeNext() { const p = cur(), d = D.pay; d.close = { carry: p.items.filter(i => on('c_' + i.id)).map(i => i.id), parts: Object.fromEntries(KEYS.map(k => [k, on('p_' + k)])), left: on('left') }; const s = JSON.stringify(S); closePeriod(S, d.date, d.close); d.lines = split(S, d.slot, d.total, S.fundAcc ? balance(S, S.fundAcc) : 0); S = JSON.parse(s); preview() },
   slot(e) { D.pay.slot = +e.i; calc(); preview() }, lineEdit(e) { D.lk = e.k; amtSheet(PART[e.k][0], D.pay.lines[e.k], 'lineOk') }, lineOk() { D.pay.lines[D.lk] = val(V('amt')); preview() },
-  apply() { const d = D.pay, p = cur(); if (d.mode === 'add') { p.rec = d.total; if (d.amt) addTx(S, { type: 'inc', amt: d.amt, date: d.date, desc: 'Pago', acc: d.acc, per: p.id, pay: true, still: d.still }); applyLines(p, d.lines) } else { const carry = p ? closePeriod(S, d.date, d.close) : []; startPeriod(S, { slot: d.slot, date: d.date, received: d.amt, acc: d.acc, still: d.still, lines: d.lines, carry }) } D = {}; view = 'plan'; seg = 'q'; done('Reparto aplicado'); scrollTo(0, 0) },
+  apply() { const d = D.pay, p = cur(); if (d.mode === 'add') { p.rec = d.total; if (d.amt) addTx(S, { type: 'inc', amt: d.amt, date: d.date, desc: 'Nómina', acc: d.acc, per: p.id, pay: true, still: d.still }); applyLines(p, d.lines) } else { const carry = p ? closePeriod(S, d.date, d.close) : []; startPeriod(S, { slot: d.slot, date: d.date, received: d.amt, acc: d.acc, still: d.still, lines: d.lines, carry }) } D = {}; view = 'plan'; seg = 'q'; done('Reparto aplicado'); scrollTo(0, 0) },
   recalc() { const p = cur(); D = { pay: { mode: 'add', amt: 0, slot: p.slot, total: p.rec, date: today(), acc: S.salaryAcc } }; calc(); const f = sum(p.items.filter(i => !i.late), i => i.amt), l = D.pay.lines; l.fixed = f; preview() },
 
   pay(e) { const i = cur().items.find(x => x.id === e.id), c = S.tx.filter(t => t.type === 'exp' && !t.fix && t.date >= cur().start).sort((a, b) => Math.abs(a.amt - i.amt) - Math.abs(b.amt - i.amt)).slice(0, 6); openSheet(i.name, `<p class="mid" style="margin-top:8px">${$$$(i.amt)}</p>${pick('acc', '¿Con qué pagaste?', S.fixed.find(f => f.id === i.ref)?.acc || S.salaryAcc, S.accounts, 'Solo marcar, sin tocar saldos')}${field('date', '¿Qué día?', today(), `type="date" max="${today()}"`)}${c.length ? pick('lk', '¿Ya lo habías registrado? Únelo', '', c.map(t => ({ id: t.id, name: `${t.desc || t.cat} · ${short(t.date)} · ${$$$(t.amt)}` })), 'No, es nuevo') : ''}${A('payOk', 'Marcar como pagado', 'go', `data-id="${i.id}"`)}${A('skip', `No aplica ${Q() ? 'esta quincena' : 'este mes'}`, 'out', `data-id="${i.id}"`)}`) },
@@ -582,12 +598,13 @@ const ACT = {
   hide() { S.hide = !S.hide; save(); render() }, undo() { if (undo) { S = JSON.parse(undo); undo = null; $('#toast').hidden = true; save(); render() } }, saveName() { S.name = V('nm').trim(); done('Guardado') },
   ht(e) { D.ht = e.k; render() }, ct(e) { D.ct = e.k; render() }, ri(e) { D.ri = +e.i; render() }, ord() { D.ord = !D.ord; render() }, toDebts() { view = 'debts'; render() },
   add(e) { if (!S.accounts.length) { view = 'accounts'; render(); return toast('Primero agrega una cuenta.') } D = { from: view === 'add' ? 'home' : view, t: e.t || 'exp', x: '', cat: e.cat || S.cats[0].id, fixed: !!e.cat, acc: S.lastAcc && acc(S.lastAcc) ? S.lastAcc : S.salaryAcc, date: today(), to: e.to || '' }; if (e.t) ACT.tt({ k: e.t, to: e.to }); view = 'add'; render(); scrollTo(0, 0) },
-  tt(e) { keepAdd(); D.t = e.k; if (e.k !== 'exp' && !money(S).some(a => a.id === D.acc)) D.acc = S.salaryAcc; if (e.k === 'card') { if (!cards(S).length) { D.t = 'exp'; return toast('Primero agrega una tarjeta en Cuentas.') } D.to = e.to || cards(S)[0].id } if (e.k === 'tr') D.to = money(S).find(a => a.id !== D.acc)?.id || ''; render() },
-  quit() { view = D.from || 'home'; D = {}; render(); scrollTo(0, 0) }, key(e) { let x = D.x; const k = e.k; if (k === '⌫') x = x.slice(0, -1); else if (k === '=') x = calcExpr(x) ? String(calcExpr(x)) : ''; else if (k === '+' || k === '−') { if (x) x = x.replace(/[+−,]$/, '') + k } else if (k === ',') { if (/\d$/.test(x) && !/,\d*$/.test(x)) x += k } else if (x.match(/\d*$/)[0].length + k.length <= 10 && !(k[0] === '0' && !/\d$/.test(x))) x += k; D.x = x; $('#ex').innerHTML = `$&nbsp;${showExpr(x)}<i></i>` },
+  tt(e) { keepAdd(); D.t = e.k; if (e.k === 'inc' && !D.x) { D.x = String(S.pays[slotFor(S, D.date)].amount || ''); D.pre = !!D.x } else if (e.k !== 'inc' && D.pre) { D.x = ''; D.pre = false } if (e.k !== 'exp' && !money(S).some(a => a.id === D.acc)) D.acc = S.salaryAcc; if (e.k === 'card') { if (!cards(S).length) { D.t = 'exp'; return toast('Primero agrega una tarjeta en Cuentas.') } D.to = e.to || cards(S)[0].id } if (e.k === 'tr') D.to = money(S).find(a => a.id !== D.acc)?.id || ''; render() },
+  quit() { view = D.from || 'home'; D = {}; render(); scrollTo(0, 0) }, key(e) { let x = D.x; const k = e.k; if (D.pre) { if (/[\d,]/.test(k)) x = ''; D.pre = false } if (k === '⌫') x = x.slice(0, -1); else if (k === '=') x = calcExpr(x) ? String(calcExpr(x)) : ''; else if (k === '+' || k === '−') { if (x) x = x.replace(/[+−,]$/, '') + k } else if (k === ',') { if (/\d$/.test(x) && !/,\d*$/.test(x)) x += k } else if (x.match(/\d*$/)[0].length + k.length <= 10 && !(k[0] === '0' && !/\d$/.test(x))) x += k; D.x = x; $('#ex').innerHTML = `$&nbsp;${showExpr(x)}<i></i>` },
   cat(e) { keepAdd(); D.cat = e.id; D.fixed = true; D.rec = false; render() }, allCats() { keepAdd(); if (!D.all) { D.all = true; return render() } ACT.editCat({}) }, pickA(e) { keepAdd(); D[e.k] = e.id; if (D.t === 'tr' && D.to === D.acc) D.to = money(S).find(a => a.id !== D.acc)?.id || ''; render() },
   txOk() {
     keepAdd(); const amt = calcExpr(D.x), date = D.date > today() ? today() : D.date || today(); if (!amt) return toast('Escribe el monto.');
-    if (D.t === 'inc') { const p = cur(), from = D.from, d = { amt, date, acc: D.acc, still: false, mode: p ? (diffDays(p.start, date) >= (Q() ? 8 : 16) ? 'new' : 'add') : 'new' }; view = from; D = { pay: d }; render(); return paySheet() }
+    if (D.t === 'inc' && D.im === 'other') { addTx(S, { type: 'inc', amt, date, desc: (D.desc || '').trim() || 'Ingreso', acc: D.acc, per: null }); view = D.from || 'home'; D = {}; done('Ingreso registrado'); return scrollTo(0, 0) }
+    if (D.t === 'inc') { const d = { amt, date, acc: D.acc, still: on('still'), mode: cur() ? D.pm || payMode(date) : 'new' }; view = D.from || 'home'; D = { pay: d }; render(); return ACT.payGo() }
     if (D.t !== 'exp') { if (!D.to || D.to === D.acc) return toast('Elige dos cuentas distintas.'); S.tax = on('tax'); addTx(S, { type: 'tr', amt, date, desc: D.t === 'card' ? 'Pago de tarjeta' : 'Transferencia', acc: D.acc, to: D.to, per: perOf(date) }); if (S.tax) addTx(S, { type: 'exp', amt: Math.round(amt * .004), date, desc: '4x1000', acc: D.acc, fix: 'tax', per: perOf(date) }) }
     else { const o = { amt, date, desc: (D.desc || '').trim(), cat: D.cat, acc: D.acc, per: perOf(date) }; if (o.desc) (S.mem || (S.mem = {}))[o.desc.toLowerCase()] = o.cat; S.lastAcc = o.acc; D.tx ? Object.assign(S.tx.find(t => t.id === D.tx.id), o) : addTx(S, { type: 'exp', ...o }) }
     const m = D.tx ? 'Cambio guardado' : 'Guardado'; view = D.from || 'home'; D = {}; done(m); scrollTo(0, 0)
