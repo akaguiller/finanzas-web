@@ -134,7 +134,7 @@ function stats(S, p) {
   const paid = p.items.filter(i => i.paid), pend = p.items.filter(i => !i.paid);
   const parts = KEYS.filter(k => k !== 'save').map(k => ({ k, amt: p[k], done: Math.min(p[k], p.done[k]?.amt || 0) })).map(x => ({ ...x, left: x.amt - x.done }));
   const listo = sum(paid, i => i.amt) + sum(parts, x => x.done), falta = sum(pend, i => i.amt) + sum(parts, x => x.left);
-  const had = p.rec + p.carry + p.fromFund + p.uncovered;
+  const had = p.rec + (p.gift || 0) + p.carry + p.fromFund + p.uncovered;
   return { paid, pend, parts, listo, falta, gap: had - listo - falta - p.free - p.save };
 }
 
@@ -182,6 +182,7 @@ function removeTx(S, id) {
   if (t.debt) { const d = S.debts.find(x => x.id === t.debt); if (d) d.bal += Math.abs(t.amt); }
   if (p && t.part && p.done[t.part]) { const d = p.done[t.part]; d.amt -= t.amt; d.tx = d.tx.filter(x => x !== id); if (d.amt <= 0) delete p.done[t.part]; }
   if (p && t.pay) p.rec -= t.amt;
+  if (p && t.gf != null) addGift(p, t, -1);
   S.tx = S.tx.filter(x => x.id !== id);
 }
 
@@ -208,7 +209,9 @@ function startPeriod(S, { slot, date, received, acc, still, lines, carry = [] })
   return p;
 }
 const fundBefore = (S, p) => S.fundAcc ? balance(S, S.fundAcc) - (p ? sum(S.tx.filter(t => t.per === p.id && t.part === 'save'), t => t.amt) : 0) : 0;
-function applyLines(p, l) { for (const k of ['free', 'save', 'inv', 'couple', 'fromFund', 'uncovered']) p[k] = l[k]; }
+// Otros ingresos que cuentan: gf va a lo que puede gastar y gs a su ahorro.
+function addGift(p, t, m) { p.gift = (p.gift || 0) + m * t.amt; p.free += m * t.gf; p.save += m * t.gs; if (p.free < 0) { p.save += p.free; p.free = 0 } if (p.save < 0) { p.free = Math.max(0, p.free + p.save); p.save = 0 } }
+function applyLines(p, l) { for (const k of ['free', 'save', 'inv', 'couple', 'fromFund', 'uncovered']) p[k] = l[k]; p.gift = 0; S.tx.forEach(t => { if (t.per === p.id && t.gf != null) addGift(p, t, 1) }) }
 // ---- Ayudas de registro
 const CATI = 'utensils pizza coffee beer bike clapperboard ticket gamepad-2 party-popper music dumbbell heart-pulse pill sparkles scissors plane bus car car-taxi-front fuel shopping-cart shopping-bag shirt smartphone laptop gift book-open graduation-cap house lightbulb spray-can dog cat baby receipt briefcase piggy-bank heart target shapes'.split(' ');
 const WORDS = [['almuerzo|comida|cena|desayuno|restaurante|hamburguesa|pizza|cafe|café|helado|rappi|domicilio', 'Restaurantes'], ['mercado|exito|éxito|d1|ara|jumbo|carulla|supermercado|fruver', 'Mercado'], ['uber|didi|taxi|bus|metro|gasolina|parqueadero|transmilenio|pasaje', 'Transporte'], ['cine|bar|fiesta|cerveza|concierto|rumba', 'Salidas'], ['farmacia|medico|médico|drogueria|droguería|pastillas', 'Salud'], ['ropa|zapatos|camisa|pantalon|pantalón|tenis', 'Ropa'], ['aseo|jabon|jabón|detergente|mueble', 'Hogar']];
@@ -226,7 +229,7 @@ function quick() {
   if (r.amt && c && acc(a)) { const b = JSON.stringify(S); addTx(S, { type: 'exp', amt: r.amt, date: today(), desc: cap(r.desc), cat: c, acc: a, per: perOf(today()) }); document.activeElement?.blur(); save(); render(); return toast(`${$$$(r.amt)} en ${c} · ${accName(a)}`, b) }
   D = { from: 'home', t: 'exp', x: r.amt ? String(r.amt) : '', cat: c || S.cats[0].id, acc: a, date: today(), desc: cap(r.desc || ' ').trim() }; view = 'add'; render(); scrollTo(0, 0);
 }
-function keepAdd() { if (view !== 'add') return; if ($('#still')) D.still = on('still'); if ($('#desc')) D.desc = V('desc'); if ($('#date')) D.date = V('date') || today() }
+function keepAdd() { if (view !== 'add') return; if ($('#still')) D.still = on('still'); if ($('#desc')) D.desc = V('desc'); if ($('#gs')) D.gs = val(V('gs')); if ($('#date')) D.date = V('date') || today() }
 function remember(v) { if (D.fixed || D.tx || D.t !== 'exp') return; const c = guess(v); D.rec = !!c; $('#rec').textContent = c ? 'recordado' : ''; if (c && c !== D.cat) { D.cat = c; document.querySelectorAll('.four [data-a=cat]').forEach(b => b.classList.toggle('on', b.dataset.id === c)) } }
 const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -345,8 +348,8 @@ const goalPace = g => { if (!g.date || saved(g) >= g.target) return ''; const m 
 const isFree = t => t.type === 'exp' && !t.fix && !S.cats.find(c => c.id === t.cat)?.out;
 const dayName = d => { const n = diffDays(d, today()); return n === 0 ? 'Hoy' : n === 1 ? 'Ayer' : cap(toDate(d).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '')) };
 const byDate = (a, b) => a.date === b.date ? (a.id < b.id ? 1 : -1) : a.date < b.date ? 1 : -1;
-const txIcon = t => t.type === 'inc' ? 'briefcase' : t.type === 'tr' ? 'arrow-left-right' : t.type === 'adj' ? 'check' : t.fix === 'tax' ? 'percent' : t.fix ? fixIcon(t.desc) : S.cats.find(c => c.id === t.cat)?.icon;
-const txSub = t => t.type === 'tr' ? `${accName(t.acc) || ''} → ${accName(t.to) || ''}` : [t.type === 'inc' ? 'Ingreso' : t.fix === 'tax' ? 'Comisiones' : t.fix ? 'Gasto fijo' : t.cat, accName(t.acc)].filter(Boolean).join(' · ');
+const txIcon = t => t.type === 'inc' ? t.pay ? 'briefcase' : 'gift' : t.type === 'tr' ? 'arrow-left-right' : t.type === 'adj' ? 'check' : t.fix === 'tax' ? 'percent' : t.fix ? fixIcon(t.desc) : S.cats.find(c => c.id === t.cat)?.icon;
+const txSub = t => t.type === 'tr' ? `${accName(t.acc) || ''} → ${accName(t.to) || ''}` : [t.type === 'inc' ? t.pay ? 'Tu pago' : t.gf == null ? 'Ingreso' : t.gs ? t.gf ? 'Para gastar y ahorrar' : 'Para ahorrar' : 'Para gastar' : t.fix === 'tax' ? 'Comisiones' : t.fix ? 'Gasto fijo' : t.cat, accName(t.acc)].filter(Boolean).join(' · ');
 const txAmt = t => `<span class="${t.type === 'inc' ? 'm' : t.type === 'tr' ? 'x' : ''}" style="font-size:16px;white-space:nowrap">${t.type === 'inc' ? '+ ' : t.type === 'exp' ? '− ' : ''}${$$$(t.amt)}</span>`;
 const txRow = t => `<div class="swipe"><div>${A('editTx', `${box(txIcon(t))}<span class="g"><b>${esc(t.desc || t.cat || 'Gasto')}</b><span class="x">${esc(txSub(t))}</span></span>${txAmt(t)}`, 'li', `data-id="${t.id}"`)}</div>${A('txDel', ico('trash-2'), 'del', `data-id="${t.id}" aria-label="Eliminar ${esc(t.desc || t.cat || 'movimiento')}"`)}</div>`;
 const groups = T => { let d = '', h = ''; T.forEach(t => { if (t.date !== d) { d = t.date; const n = sum(T.filter(x => x.date === d), x => x.type === 'inc' ? x.amt : x.type === 'exp' ? -x.amt : 0); h += `<div class="row s day"><span class="g">${dayName(d)}</span><span>${n > 0 ? '+ ' : n < 0 ? '− ' : ''}${n ? $$$(Math.abs(n)) : ''}</span></div>` } h += txRow(t) }); return h };
@@ -402,9 +405,11 @@ function accountsView() {
 }
 
 // ---- Registrar
-const TAB = { exp: 'Gasto', inc: 'Nómina', tr: 'Transferencia', card: 'Pagar TDC' };
+const TAB = { exp: 'Gasto', inc: 'Nómina', oth: 'Ingreso', tr: 'Transferencia', card: 'Pagar TDC' };
 // Quincena elegida en Nómina; si no ha elegido, la que toca según el día.
 const paySlot = () => { const p = open(S); return !Q() ? 0 : /^[01]$/.test(D.im) ? +D.im : p && diffDays(p.start, D.date) < 8 ? p.slot : slotFor(S, D.date) };
+const USE = [['free', 'Para gastar'], ['save', 'Para ahorrar'], ['both', 'Un poco de cada uno'], ['no', 'No contarlo']];
+const useHint = k => ({ free: `Se suma a lo que puedes gastar ${Q() ? 'esta quincena' : 'este mes'}.`, save: `Se suma a tu ahorro de ${Q() ? 'esta quincena' : 'este mes'}. Lo que tienes para gastar no cambia.`, both: 'El resto queda para gastar.', no: 'Solo sube el saldo de tu cuenta. Tu ahorro y lo que puedes gastar quedan igual.' })[k] || '';
 const payMode = date => { const p = open(S); return p && paySlot() === p.slot && diffDays(p.start, date) < (Q() ? 8 : 16) ? 'add' : 'new' };
 function calcExpr(x) { const T = String(x).replace(/\./g, '').match(/\d+(?:,\d+)?|[+−]/g) || []; let r = 0, sg = 1; T.forEach(k => { if (k === '+') sg = 1; else if (k === '−') sg = -1; else r += sg * Number(k.replace(',', '.')) }); return Math.max(0, Math.round(r)) }
 const showExpr = x => x ? x.replace(/\d+/g, (d, i) => x[i - 1] === ',' ? d : num(Number(d))).replace(/([+−])/g, ' $1 ') : '0';
@@ -413,14 +418,15 @@ function add() {
   const cats = S.cats, shown = D.all ? cats : cats.slice(0, 7);
   return `<div class="row">${A('quit', ico('x'), 'sq', 'aria-label="Cerrar"')}<h2>${D.tx ? 'Editar gasto' : 'Nuevo movimiento'}</h2></div>${D.tx ? '' : tabs('tt', Object.entries(TAB), a)}<p class="s" style="margin-top:22px">Monto</p><div class="huge expr" id="ex" aria-live="polite">$&nbsp;${showExpr(D.x)}<i></i></div>`
     + (a === 'exp' ? `<div class="write" style="margin:16px 0 0"><input id="desc" aria-label="Concepto" value="${esc(D.desc || '')}" placeholder="¿Qué fue? (opcional)" autocomplete="off"><span class="x" id="rec">${D.rec ? 'recordado' : ''}</span></div><p class="s" style="margin-top:20px">Categoría</p><div class="cats four">${shown.map(c => A('cat', `<span>${ico(c.icon)}</span>${esc(c.name)}`, c.id === D.cat ? 'on' : '', `data-id="${esc(c.id)}" aria-pressed="${c.id === D.cat}"`)).join('')}${A('allCats', `<span class="dash">${ico('plus')}</span>${D.all ? 'Nueva' : 'Todas'}`)}</div>` : '')
-    + (a === 'inc' ? `<div class="chips">${(Q() ? [['0', 'Primera quincena'], ['1', 'Segunda quincena']] : [['pay', 'Mi sueldo']]).concat([['other', 'Otro ingreso']]).map(([k, t]) => A('im', t, 'chip ' + ((D.im === 'other' ? 'other' : Q() ? String(paySlot()) : 'pay') === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` + (D.im === 'other' ? `<div class="write" style="margin:16px 0 0"><input id="desc" aria-label="Concepto" value="${esc(D.desc || '')}" placeholder="¿De qué fue? (opcional)" autocomplete="off"></div><p class="x" style="margin-top:10px">Solo suma a tu cuenta. No cambia tu presupuesto.</p>` : (open(S) && paySlot() === open(S).slot ? `<p class="x" style="margin-top:14px">Ya tienes ${Q() ? 'esta quincena' : 'este mes'} en curso. ¿Qué es este pago?</p><div class="chips">${[['add', 'Más dinero para la misma'], ['new', `Empieza ${Q() ? 'otra quincena' : 'otro mes'}`]].map(([k, t]) => A('pm', t, 'chip y ' + ((D.pm || payMode(D.date)) === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` : '') + '<p class="x" style="margin-top:10px">Después ves cómo se reparte, antes de aplicarlo.</p>') : '')
-    + ch('acc', a === 'exp' ? '¿Con qué pagaste?' : a === 'inc' ? '¿A qué cuenta llegó?' : 'Sale de', D.acc, a === 'inc' || a === 'tr' ? money(S) : list)
+    + (a === 'inc' ? `<div class="chips">${(Q() ? [['0', 'Primera quincena'], ['1', 'Segunda quincena']] : [['pay', 'Mi sueldo']]).map(([k, t]) => A('im', t, 'chip ' + ((Q() ? String(paySlot()) : 'pay') === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` + ((open(S) && paySlot() === open(S).slot ? `<p class="x" style="margin-top:14px">Ya tienes ${Q() ? 'esta quincena' : 'este mes'} en curso. ¿Qué es este pago?</p><div class="chips">${[['add', 'Más dinero para la misma'], ['new', `Empieza ${Q() ? 'otra quincena' : 'otro mes'}`]].map(([k, t]) => A('pm', t, 'chip y ' + ((D.pm || payMode(D.date)) === k ? 'on' : ''), `data-k="${k}"`)).join('')}</div>` : '') + '<p class="x" style="margin-top:10px">Después ves cómo se reparte, antes de aplicarlo.</p>') : '')
+    + (a === 'oth' ? `<div class="write" style="margin:16px 0 0"><input id="desc" aria-label="Concepto" value="${esc(D.desc || '')}" placeholder="¿De qué fue? Un regalo, una venta…" autocomplete="off"></div>` + (open(S) ? `<p class="s" style="margin-top:20px">¿Cuenta para tu ahorro o para gastar?</p><div class="chips">${USE.map(([k, t]) => A('use', t, 'chip y ' + (D.use === k ? 'on' : ''), `data-k="${k}" aria-pressed="${D.use === k}"`)).join('')}</div>${D.use === 'both' ? cash('gs', '¿Cuánto para ahorrar?', D.gs) : ''}${D.use ? `<p class="x" style="margin-top:10px">${useHint(D.use)}</p>` : ''}` : `<p class="x" style="margin-top:10px">Solo suma a tu cuenta, porque todavía no has registrado tu pago.</p>`) : '')
+    + ch('acc', a === 'exp' ? '¿Con qué pagaste?' : a === 'inc' || a === 'oth' ? '¿A qué cuenta llegó?' : 'Sale de', D.acc, a === 'inc' || a === 'oth' || a === 'tr' ? money(S) : list)
     + (a === 'tr' ? ch('to', 'Llega a', D.to, money(S).filter(x => x.id !== D.acc)) : a === 'card' ? ch('to', '¿Qué tarjeta?', D.to, cards(S)) : '')
     + (a === 'tr' || a === 'card' ? sw('tax', 'Descontar 4x1000', 'Apágalo si la cuenta está exenta', S.tax) : '')
-    + (a === 'inc' && D.im !== 'other' ? sw('still', 'Ya está en el saldo que puse', 'Actívalo si tu cuenta ya incluye este pago', D.still) : '')
+    + (a === 'inc' ? sw('still', 'Ya está en el saldo que puse', 'Actívalo si tu cuenta ya incluye este pago', D.still) : '')
     + field('date', '¿Qué día?', D.date, `type="date" max="${today()}"`)
     + (D.tx ? A('txDel', 'Eliminar', 'out r', `data-id="${D.tx.id}"`) : '')
-    + `<div class="pad"><div>${['7', '8', '9', '⌫', '4', '5', '6', '+', '1', '2', '3', '−', '000', '0', ',', '='].map(k => A('key', k === '⌫' ? ico('delete') : k, /[⌫+−=]/.test(k) ? 'op' : '', `data-k="${k}" ${k === '⌫' ? 'aria-label="Borrar"' : ''}`)).join('')}</div>${A('txOk', { exp: D.tx ? 'Guardar cambios' : 'Guardar gasto', inc: 'Continuar', tr: 'Guardar transferencia', card: 'Guardar pago' }[a], 'go', 'style="margin-top:10px"')}</div>`;
+    + `<div class="pad"><div>${['7', '8', '9', '⌫', '4', '5', '6', '+', '1', '2', '3', '−', '000', '0', ',', '='].map(k => A('key', k === '⌫' ? ico('delete') : k, /[⌫+−=]/.test(k) ? 'op' : '', `data-k="${k}" ${k === '⌫' ? 'aria-label="Borrar"' : ''}`)).join('')}</div>${A('txOk', { exp: D.tx ? 'Guardar cambios' : 'Guardar gasto', inc: 'Continuar', oth: 'Guardar ingreso', tr: 'Guardar transferencia', card: 'Guardar pago' }[a], 'go', 'style="margin-top:10px"')}</div>`;
 }
 
 // ---- Categorías
@@ -433,9 +439,9 @@ function categories() {
 // ---- Reportes
 function reports() {
   const P = S.periods.slice().reverse(), c = P[Math.min(D.ri || 0, P.length - 1)]; if (!c) return back('Reportes') + '<p class="s" style="margin-top:14px">Aquí verás cómo vas cuando registres tu primer pago.</p>';
-  const T = S.tx.filter(t => t.per === c.id), inc = c.rec, ex = sum(T.filter(t => t.type === 'exp'), t => t.amt), by = {}; T.forEach(t => { if (isFree(t)) by[t.cat] = (by[t.cat] || 0) + t.amt });
-  const E = Object.entries(by).sort((a, b) => b[1] - a[1]), tot = sum(E, x => x[1]), col = ['#fff', '#c4dafa', '#8fb3e8', '#5b88c9', '#34609f'], mx = Math.max(1, ...P.slice(0, 6).map(p => p.rec));
-  return back('Reportes') + `<div class="chips scroll">${P.slice(0, 8).map((p, i) => A('ri', i ? short(p.start) : 'Actual', 'chip ' + (P.indexOf(c) === i ? 'on' : ''), `data-i="${i}"`)).join('')}</div><div class="stat"><div><span>Ingresos</span><b>${$$$(inc)}</b></div><div><span>Gastos</span><b>${$$$(ex)}</b></div></div><div class="stat" style="margin-top:0;border-top:0"><div><span>Tasa de ahorro</span><b>${inc ? Math.round((inc - ex) / inc * 100) + ' %' : '—'}</b></div><div><span>Gasto libre</span><b>${$$$(spent(S, c))}</b></div></div><div class="sec">${head('¿En qué se fue?', $$$(tot))}${tot ? `<div class="bar" style="gap:2px;height:12px">${E.map((e, i) => `<i style="flex:${e[1]};background:${col[Math.min(i, 4)]}"></i>`).join('')}</div>${E.map((e, i) => `<div class="leg"><i style="background:${col[Math.min(i, 4)]}"></i><span class="g">${esc(e[0])}</span>${$$$(e[1])}<span class="x" style="width:44px;text-align:right">${Math.round(e[1] / tot * 100)} %</span></div>`).join('')}` : '<p class="s" style="margin-top:8px">Sin gastos en este periodo.</p>'}</div><div class="sec">${head('Periodos recientes')}${P.slice(0, 6).map(p => { const g = sum(S.tx.filter(t => t.per === p.id && t.type === 'exp'), t => t.amt); return `<div style="padding:12px 0;border-bottom:1px solid var(--l)"><div class="row"><span class="g">Desde el ${short(p.start)}</span><span class="x">entró ${$$$(p.rec)}</span></div><span class="thin"><i style="width:${p.rec / mx * 100}%"></i></span><span class="thin"><i style="width:${Math.min(100, g / mx * 100)}%;background:var(--b)"></i></span><span class="x">gastaste ${$$$(g)} · ahorraste ${$$$(savedIn(p))}</span></div>` }).join('')}</div>`;
+  const T = S.tx.filter(t => t.per === c.id), inc = c.rec + (c.gift || 0), ex = sum(T.filter(t => t.type === 'exp'), t => t.amt), by = {}; T.forEach(t => { if (isFree(t)) by[t.cat] = (by[t.cat] || 0) + t.amt });
+  const E = Object.entries(by).sort((a, b) => b[1] - a[1]), tot = sum(E, x => x[1]), col = ['#fff', '#c4dafa', '#8fb3e8', '#5b88c9', '#34609f'], mx = Math.max(1, ...P.slice(0, 6).map(p => p.rec + (p.gift || 0)));
+  return back('Reportes') + `<div class="chips scroll">${P.slice(0, 8).map((p, i) => A('ri', i ? short(p.start) : 'Actual', 'chip ' + (P.indexOf(c) === i ? 'on' : ''), `data-i="${i}"`)).join('')}</div><div class="stat"><div><span>Ingresos</span><b>${$$$(inc)}</b></div><div><span>Gastos</span><b>${$$$(ex)}</b></div></div><div class="stat" style="margin-top:0;border-top:0"><div><span>Tasa de ahorro</span><b>${inc ? Math.round((inc - ex) / inc * 100) + ' %' : '—'}</b></div><div><span>Gasto libre</span><b>${$$$(spent(S, c))}</b></div></div><div class="sec">${head('¿En qué se fue?', $$$(tot))}${tot ? `<div class="bar" style="gap:2px;height:12px">${E.map((e, i) => `<i style="flex:${e[1]};background:${col[Math.min(i, 4)]}"></i>`).join('')}</div>${E.map((e, i) => `<div class="leg"><i style="background:${col[Math.min(i, 4)]}"></i><span class="g">${esc(e[0])}</span>${$$$(e[1])}<span class="x" style="width:44px;text-align:right">${Math.round(e[1] / tot * 100)} %</span></div>`).join('')}` : '<p class="s" style="margin-top:8px">Sin gastos en este periodo.</p>'}</div><div class="sec">${head('Periodos recientes')}${P.slice(0, 6).map(p => { const g = sum(S.tx.filter(t => t.per === p.id && t.type === 'exp'), t => t.amt); return `<div style="padding:12px 0;border-bottom:1px solid var(--l)"><div class="row"><span class="g">Desde el ${short(p.start)}</span><span class="x">entró ${$$$(p.rec + (p.gift || 0))}</span></div><span class="thin"><i style="width:${(p.rec + (p.gift || 0)) / mx * 100}%"></i></span><span class="thin"><i style="width:${Math.min(100, g / mx * 100)}%;background:var(--b)"></i></span><span class="x">gastaste ${$$$(g)} · ahorraste ${$$$(savedIn(p))}</span></div>` }).join('')}</div>`;
 }
 
 // ---- Una deuda
@@ -465,7 +471,7 @@ function plan() {
   if (Q()) h += `<div class="seg">${A('seg', 'Quincena', seg === 'q' ? 'on' : '', 'data-k="q"')}${A('seg', 'Todo el mes', seg === 'm' ? 'on' : '', 'data-k="m"')}</div>`;
   if (Q() && seg === 'm') return h + monthView(p);
   const st = stats(S, p), sp = spent(S, p), left = p.free - sp, day = nx && !wait ? Math.floor(left / Math.max(1, n)) : 0;
-  h += `<div class="panel"><div class="row"><span class="s g">Te falta pagar</span></div><div class="big">${$$$(st.falta)}</div><p class="s">de los ${S.tx.filter(t => t.per === p.id && t.pay).length === 1 ? A('fixPay', $$$(p.rec), 'lk', 'aria-label="Cambiar lo que recibí"') : $$$(p.rec)} que te llegaron${p.carry ? `, más ${$$$(p.carry)} que traías pendientes` : ''}</p><div class="bar">${[['#fff', st.listo], ['var(--y)', st.falta], ['var(--b)', p.free]].filter(x => x[1] > 0).map(x => `<i style="flex:${x[1]};background:${x[0]}"></i>`).join('')}</div>${[['#fff', 'Listo', st.listo], ['var(--y)', 'Te falta', st.falta], ['var(--b)', 'Para gastar', p.free]].map(x => `<div class="leg"><i style="background:${x[0]}"></i><span class="g s">${x[1]}</span><b>${$$$(x[2])}</b></div>`).join('')}`;
+  h += `<div class="panel"><div class="row"><span class="s g">Te falta pagar</span></div><div class="big">${$$$(st.falta)}</div><p class="s">de los ${S.tx.filter(t => t.per === p.id && t.pay).length === 1 ? A('fixPay', $$$(p.rec), 'lk', 'aria-label="Cambiar lo que recibí"') : $$$(p.rec)} que te llegaron${p.gift ? `, más ${$$$(p.gift)} de otros ingresos` : ''}${p.carry ? `, más ${$$$(p.carry)} que traías pendientes` : ''}</p><div class="bar">${[['#fff', st.listo], ['var(--y)', st.falta], ['var(--b)', p.free]].filter(x => x[1] > 0).map(x => `<i style="flex:${x[1]};background:${x[0]}"></i>`).join('')}</div>${[['#fff', 'Listo', st.listo], ['var(--y)', 'Te falta', st.falta], ['var(--b)', 'Para gastar', p.free]].map(x => `<div class="leg"><i style="background:${x[0]}"></i><span class="g s">${x[1]}</span><b>${$$$(x[2])}</b></div>`).join('')}`;
   if (st.gap) h += `<p class="r" style="margin-top:8px">${st.gap > 0 ? `Te quedan ${$$$(st.gap)} sin repartir.` : `El plan se pasa por ${$$$(-st.gap)}.`}</p>${A('recalc', 'Volver a repartir', 'out')}`;
   if (p.fromFund) h += `<p class="s" style="margin-top:8px">Tomas ${$$$(p.fromFund)} de tu fondo.</p>`;
   if (p.uncovered) h += `<p class="r" style="margin-top:8px">Quedan ${$$$(p.uncovered)} sin cubrir.</p>`;
@@ -501,7 +507,7 @@ const VIEWS = {
 };
 function render() {
   S.fixed.forEach(f => f.kind && placeFix(f)); prep();
-  app.innerHTML = S.ready ? VIEWS[view]() : setup();
+  app.innerHTML = S.ready ? VIEWS[view]() : setup(); const tb = $('.tabs'), to = $('.tabs .on'); if (to) tb.scrollLeft = Math.max(0, to.offsetLeft - tb.offsetLeft + to.offsetWidth - tb.clientWidth);
   const nv = S.ready && view !== 'add'; $('nav').hidden = !nv; $('nav').style.display = nv ? '' : 'none'; app.className = S.ready ? 'v-' + view : ''; if (S.ready && view === 'home') wave();
   document.querySelectorAll('nav [data-v]').forEach(b => { b.classList.toggle('on', b.dataset.v === view); b.dataset.v === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current') });
 }
@@ -522,7 +528,7 @@ function autoStart() {
 }
 function begin(slot, date, amt, still) {
   const p = startPeriod(S, { slot, date, received: amt, acc: S.salaryAcc, still, lines: split(S, slot, amt, S.fundAcc ? balance(S, S.fundAcc) : 0, S.extra === 'ask' ? 'save' : '') });
-  S.tx.forEach(t => { if (!t.per && t.date >= date) t.per = p.id });
+  S.tx.forEach(t => { if (!t.per && t.date >= date) { t.per = p.id; if (t.gf != null) addGift(p, t, 1) } });
   p.items.forEach(i => { const d = dueDate(p, i); if (still && S.fixed.find(f => f.id === i.ref)?.auto && d && d <= today()) i.paid = true });
 }
 // Recién empezado: se puede rehacer entero. Con pagos marcados o periodos anteriores, solo se ajusta.
@@ -601,14 +607,15 @@ const ACT = {
   fixPayOk() { const amt = val(V('amt')), date = V('date') || today(), still = on('still'), gone = val(V('gone')); if (!amt) return toast('Escribe cuánto te llegó.'); if (date > today()) return toast('Elige una fecha que ya pasó.'); const p = cur(); if (isFresh(p)) { ACT.dropPay(); begin(slotFor(S, date), date, amt, still) } else { const prev = S.periods[S.periods.indexOf(p) - 1]; if (prev && date <= prev.start) return toast('Ese día es anterior al periodo pasado.'); S.tx = S.tx.filter(t => !(t.per === p.id && t.pre)); if (amt !== p.rec) applyLines(p, split(S, p.slot, amt, fundBefore(S, p), S.extra === 'ask' ? 'save' : '')); p.rec = amt; p.start = date; Object.assign(S.tx.find(t => t.per === p.id && t.pay), { amt, date, still }) } if (gone) addTx(S, { type: 'exp', amt: gone, date, desc: 'Gastado antes de usar la app', cat: S.cats[S.cats.length - 1].id, acc: S.salaryAcc, per: cur().id, still: true, pre: true }); S.check = false; view = 'home'; done('Listo') },
   noPay() { ACT.dropPay(); S.noAuto = true; S.check = false; done('Cuando te paguen, regístralo en + y Nómina.') },
   dropPay() { const p = cur(); KEYS.forEach(k => unmarkPart(S, p, k)); p.items.forEach(i => { if (i.paid) unpay(S, i) }); S.tx = S.tx.filter(t => !(t.per === p.id && (t.pay || t.pre))); S.tx.forEach(t => { if (t.per === p.id) t.per = null }); S.periods = S.periods.filter(x => x !== p) },
-  im(e) { keepAdd(); D.im = e.k; D.pm = ''; if (e.k === 'other') { if (D.pre) { D.x = ''; D.pre = false } } else if (!D.x || D.pre) { D.x = String(S.pays[paySlot()].amount || ''); D.pre = !!D.x } render() }, pm(e) { keepAdd(); D.pm = e.k; render() },
+  use(e) { keepAdd(); const y = scrollY; D.use = e.k; render(); scrollTo(0, e.k === 'both' ? Math.max(y, $('#gs').getBoundingClientRect().top + y - 330) : y) },
+  im(e) { keepAdd(); D.im = e.k; D.pm = ''; if (!D.x || D.pre) { D.x = String(S.pays[paySlot()].amount || ''); D.pre = !!D.x } render() }, pm(e) { keepAdd(); D.pm = e.k; render() },
   payGo() { const d = D.pay, p = cur(); if (d.mode === 'add') { d.slot = p.slot; d.total = p.rec + d.amt; calc(); return preview() } if (p && d.date <= p.start) { D = {}; return toast(`Ese día es anterior al inicio de tu ${word()} actual. Revisa la fecha.`) } d.slot = d.pick; d.total = d.amt; if (p) return closeForm(); calc(); preview() },
   closeNext() { const p = cur(), d = D.pay; d.close = { carry: p.items.filter(i => on('c_' + i.id)).map(i => i.id), parts: Object.fromEntries(KEYS.map(k => [k, on('p_' + k)])), left: on('left') }; const s = JSON.stringify(S); closePeriod(S, d.date, d.close); d.lines = split(S, d.slot, d.total, S.fundAcc ? balance(S, S.fundAcc) : 0); S = JSON.parse(s); preview() },
   slot(e) { D.pay.slot = +e.i; calc(); preview() }, lineEdit(e) { D.lk = e.k; amtSheet(PART[e.k][0], D.pay.lines[e.k], 'lineOk') }, lineOk() { D.pay.lines[D.lk] = val(V('amt')); preview() },
   apply() { const d = D.pay, p = cur(); if (d.mode === 'add') { p.rec = d.total; if (d.amt) addTx(S, { type: 'inc', amt: d.amt, date: d.date, desc: 'Nómina', acc: d.acc, per: p.id, pay: true, still: d.still }); applyLines(p, d.lines); p.exOk = true } else { const carry = p ? closePeriod(S, d.date, d.close) : []; startPeriod(S, { slot: d.slot, date: d.date, received: d.amt, acc: d.acc, still: d.still, lines: d.lines, carry }).exOk = true } D = {}; view = 'plan'; seg = 'q'; done('Reparto aplicado'); scrollTo(0, 0) },
   seeSave() {
     const p = cur(), old = S.periods.filter(x => x.closed).slice(-6).reverse();
-    openSheet(`Ahorro de ${Q() ? 'esta quincena' : 'este mes'}`, `<p class="s" style="margin-top:8px">Es lo que queda de tu pago después de tus gastos fijos y de lo que tienes para gastar.</p>` + cash('amt', '¿Cuánto quieres ahorrar?', p.save) + '<p class="x" style="margin-top:8px">Si lo bajas, tienes más para gastar. Si lo subes, tienes menos.</p>' + A('saveOk', 'Guardar', 'go') + (old.length ? `<div class="sec">${head('Antes ahorraste')}${old.map(x => `<div class="leg" style="border-bottom:1px solid var(--l);padding:11px 0"><span class="g s">Del ${short(x.start)} al ${short(x.end)}</span><b>${$$$(savedIn(x))}</b></div>`).join('')}</div>` : ''))
+    openSheet(`Ahorro de ${Q() ? 'esta quincena' : 'este mes'}`, `<p class="s" style="margin-top:8px">Es lo que queda de tu pago, y de otros ingresos que quieras contar, después de tus gastos fijos y de lo que tienes para gastar.</p>` + cash('amt', '¿Cuánto quieres ahorrar?', p.save) + '<p class="x" style="margin-top:8px">Si lo bajas, tienes más para gastar. Si lo subes, tienes menos.</p>' + A('saveOk', 'Guardar', 'go') + (old.length ? `<div class="sec">${head('Antes ahorraste')}${old.map(x => `<div class="leg" style="border-bottom:1px solid var(--l);padding:11px 0"><span class="g s">Del ${short(x.start)} al ${short(x.end)}</span><b>${$$$(savedIn(x))}</b></div>`).join('')}</div>` : ''))
   },
   saveOk() { const p = cur(), v = val(V('amt')), free = p.free + p.save - v; if (free < 0) return toast(`Lo máximo que puedes ahorrar es ${$$$(p.free + p.save)}.`); p.save = v; p.free = free; done('Listo') },
   recalc() { const p = cur(); D = { pay: { mode: 'add', amt: 0, slot: p.slot, total: p.rec, date: today(), acc: S.salaryAcc } }; calc(); const f = sum(p.items.filter(i => !i.late), i => i.amt), l = D.pay.lines; l.fixed = f; preview() },
@@ -629,7 +636,16 @@ const ACT = {
   cat(e) { keepAdd(); D.cat = e.id; D.fixed = true; D.rec = false; render() }, allCats() { keepAdd(); if (!D.all) { D.all = true; return render() } ACT.editCat({}) }, pickA(e) { keepAdd(); D[e.k] = e.id; if (D.t === 'tr' && D.to === D.acc) D.to = money(S).find(a => a.id !== D.acc)?.id || ''; render() },
   txOk() {
     keepAdd(); const amt = calcExpr(D.x), date = D.date > today() ? today() : D.date || today(); if (!amt) return toast('Escribe el monto.');
-    if (D.t === 'inc' && D.im === 'other') { addTx(S, { type: 'inc', amt, date, desc: (D.desc || '').trim() || 'Ingreso', acc: D.acc, per: null }); view = D.from || 'home'; D = {}; done('Ingreso registrado'); return scrollTo(0, 0) }
+    if (D.t === 'oth') {
+      const p = cur(), u = D.use, o = { type: 'inc', amt, date, desc: (D.desc || '').trim() || 'Ingreso', acc: D.acc, per: null }; let m = 'Ingreso registrado';
+      if (p && !u) return toast('Elige si cuenta para ahorrar o para gastar.');
+      if (p && u !== 'no') {
+        if (date < p.start) return toast(`Ese día es anterior a ${Q() ? 'esta quincena' : 'este mes'}. Cambia la fecha o elige «No contarlo».`);
+        const gs = u === 'save' ? amt : u === 'both' ? D.gs || 0 : 0; if (u === 'both' && (!gs || gs >= amt)) return toast('Escribe cuánto va para ahorrar. Debe ser menos que el total.');
+        Object.assign(o, { per: p.id, gs, gf: amt - gs }); addGift(p, o, 1); m = gs === amt ? `Listo. Ahora estás ahorrando ${$$$(savedIn(p))}.` : `Listo. Tienes ${$$$(amt - gs)} más para gastar.`
+      }
+      addTx(S, o); view = D.from || 'home'; D = {}; done(m); return scrollTo(0, 0)
+    }
     if (D.t === 'inc') { const d = { amt, date, acc: D.acc, still: on('still'), pick: paySlot(), mode: cur() ? D.pm || payMode(date) : 'new' }; view = D.from || 'home'; D = { pay: d }; render(); return ACT.payGo() }
     if (D.t !== 'exp') { if (!D.to || D.to === D.acc) return toast('Elige dos cuentas distintas.'); S.tax = on('tax'); addTx(S, { type: 'tr', amt, date, desc: D.t === 'card' ? 'Pago de tarjeta' : 'Transferencia', acc: D.acc, to: D.to, per: perOf(date) }); if (S.tax) addTx(S, { type: 'exp', amt: Math.round(amt * .004), date, desc: '4x1000', acc: D.acc, fix: 'tax', per: perOf(date) }) }
     else { const o = { amt, date, desc: (D.desc || '').trim(), cat: D.cat, acc: D.acc, per: perOf(date) }; if (o.desc) (S.mem || (S.mem = {}))[o.desc.toLowerCase()] = o.cat; S.lastAcc = o.acc; D.tx ? Object.assign(S.tx.find(t => t.id === D.tx.id), o) : addTx(S, { type: 'exp', ...o }) }
